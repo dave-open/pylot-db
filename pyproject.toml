@@ -12,7 +12,7 @@
 # It also does not depend on DAVE: selection takes a plain (4,4) transform,
 # never a DAVE Frame.
 #
-# Spec: docs/spec/07 §4 (ADR-7, ADR-8).
+# Spec: pylot spec 07 §4 (ADR-7, ADR-8).
 
 [build-system]
 requires = ["setuptools>=61.0", "setuptools_scm>=8.0", "wheel"]
@@ -45,13 +45,13 @@ dependencies = [
     "numpy",
     "xarray",
     # phase_origin, Hyddb1.create_from_data, and the corrected direction /
-    # layout docstrings plus ValueError validation — see docs/spec/04 §7
+    # layout docstrings plus ValueError validation — see pylot spec 04 §7
     "mafredo>=2026.7.1",
     "h5netcdf",
 ]
 
 # Storage needs no dependency: sqlite3 is in the standard library
-# (docs/spec/07 §1.2).  Do not add capytaine, pymeshup or cadquery here.
+# (pylot spec 07 §1.2).  Do not add capytaine, pymeshup or cadquery here.
 
 # ============================================================================
 # pytest

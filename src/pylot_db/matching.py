@@ -24,7 +24,7 @@ Why that metric and not a weighted blend of geometric properties:
 There is **no acceptance threshold**. Every survivor of the hard filters is
 returned, sorted; choosing among them is the caller's business (ADR-9).
 
-See ``docs/spec/05_matching_and_runtime.md``.
+See the pylot specification, ``05_matching_and_runtime.md``.
 """
 
 from dataclasses import dataclass

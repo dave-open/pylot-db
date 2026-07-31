@@ -10,7 +10,7 @@ no waterline cut, no mesh. That is what lets the read package stay independent
 of the meshing stack (ADR-7), so the two decisions are load-bearing for each
 other.
 
-See ``docs/spec/05_matching_and_runtime.md`` section 2.2.
+See the pylot specification, ``05_matching_and_runtime.md`` section 2.2.
 """
 
 import numpy as np

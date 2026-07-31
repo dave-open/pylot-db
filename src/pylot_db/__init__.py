@@ -23,7 +23,7 @@ transform instead? ``decompose(condition_from_global(g))._asdict()`` gives
 exactly those three keyword arguments.
 
 Writing a library needs :mod:`pylot_bem`, which adds meshing and solving to
-this same object.  See ``docs/spec/11_api.md``.
+this same object.  See the pylot specification, ``11_api.md``.
 """
 
 from pylot_db.assembly import AssemblyError, AssemblyKey, Coverage, DatabaseView

@@ -15,7 +15,7 @@ stored form.
 length of the respective axis, dimensionless. Degrees appear in the user
 interface only, never in a signature or in storage.
 
-See ``docs/spec/01_reference_frames_and_conditions.md``. This module is the
+See the pylot specification, ``01_reference_frames_and_conditions.md``. This module is the
 whole of Phase 0 and everything else depends on it.
 """
 

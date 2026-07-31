@@ -9,7 +9,7 @@ Returns a **structured list of findings**, never a boolean and never log text.
 The UI renders them, the tests assert on them, and both need the same detail:
 which entity, what is wrong, and what was expected.
 
-See ``docs/spec/02_domain_model_and_storage.md`` section 6.
+See the pylot specification, ``02_domain_model_and_storage.md`` section 6.
 """
 
 from dataclasses import dataclass

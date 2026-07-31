@@ -15,7 +15,7 @@ afterwards, by the user, looking at the output. So overlap is reported, per
 frequency, with both contributors named, and nothing is produced until it is
 resolved.
 
-See ``docs/spec/02_domain_model_and_storage.md`` section 3.
+See the pylot specification, ``02_domain_model_and_storage.md`` section 3.
 """
 
 from collections import defaultdict

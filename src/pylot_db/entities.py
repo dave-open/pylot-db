@@ -8,7 +8,7 @@ Fields documented as *derived* are a pure function of something else and must
 never be user-set -- storing a second, independently-editable copy of a derived
 value is how two things that cannot disagree start disagreeing.
 
-See ``docs/spec/02_domain_model_and_storage.md`` section 1.
+See the pylot specification, ``02_domain_model_and_storage.md`` section 1.
 """
 
 from dataclasses import dataclass, field

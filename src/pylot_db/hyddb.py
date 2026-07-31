@@ -14,7 +14,7 @@ The cost is that every conversion the other route applied silently now happens
 here, explicitly, with a test each. ``set_data`` stores what it is given: no
 units, no conventions, no checks beyond shape.
 
-See ``docs/spec/04_solver_and_results.md`` section 7.
+See the pylot specification, ``04_solver_and_results.md`` section 7.
 """
 
 import numpy as np

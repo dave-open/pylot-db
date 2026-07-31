@@ -31,8 +31,8 @@ Something has to give in a two-way dependency. The three modules name
 and it costs them an unresolvable annotation on a parameter already called
 ``library``.
 
-See ``docs/spec/02_domain_model_and_storage.md`` section 5 and
-``docs/spec/11_api.md`` section 3.
+See the pylot specification, ``02_domain_model_and_storage.md`` section 5 and
+``11_api.md`` section 3.
 """
 
 import sqlite3
