@@ -74,7 +74,7 @@ you should be able to see it rather than have it silently handled.
 | [`docs/README.md`](docs/README.md) | Where the specification lives and why it is not here |
 
 Building a library — meshing and solving — is
-[`pylot-bem`](https://github.com/DAVE-Lab/pylot-bem), which depends on this
+[`pylot-bem`](https://github.com/dave-open/pylot-bem), which depends on this
 package and never the reverse. A file written there opens here on a machine with
 no BEM solver installed, which is the whole point of the split.
 
