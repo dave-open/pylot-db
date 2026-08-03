@@ -7,7 +7,7 @@ Coverage map -- every invariant is accounted for, none silently skipped:
 ===  ===========================================================  ============
  1   decompose(transform(...)) round trip, both directions        here
  2   R.T @ R == I and det(R) == +1                                here
- 3   column directions: zero y on ux, -heel and -trim on z        here
+ 3   column directions: zero y on ux, +heel and -trim on z        here
  4   T @ [0,0,0,1] == [0, 0, z_origin]                            here
  5   out-of-domain raises, and never returns a matrix with nan    here
  6   is_XZ_symmetric is False whenever heel != 0                  here
@@ -146,7 +146,9 @@ def test_axis_images_carry_the_slopes(trim, heel, z_origin):
     x_image = t @ np.array([1.0, 0.0, 0.0, 0.0])
     y_image = t @ np.array([0.0, 1.0, 0.0, 0.0])
     assert x_image[2] == pytest.approx(-trim, abs=1e-15)
-    assert y_image[2] == pytest.approx(-heel, abs=1e-15)
+    # +heel, not -heel: the signs differ because the geometry does. See
+    # test_positive_heel_puts_starboard_down for what that means on a vessel.
+    assert y_image[2] == pytest.approx(heel, abs=1e-15)
 
 
 def test_slopes_are_a_drop_in_z_per_unit_length_not_an_angle():
@@ -160,6 +162,76 @@ def test_slopes_are_a_drop_in_z_per_unit_length_not_an_angle():
     assert bow[2] == pytest.approx(-1.0)  # 10 m along x -> 1 m down
     # An angle interpretation would give -10 * sin(radians(0.1)) ~= -0.017 m.
     assert bow[2] != pytest.approx(-10.0 * np.sin(np.radians(0.1)), abs=1e-3)
+
+
+# --------------------------------------------------------------------------
+# Which way is positive
+#
+# The sign of heel was inverted for the life of this module and nothing
+# caught it: transform(), decompose() and condition_from_global() all agreed
+# with each other, so every round trip closed perfectly. What none of them
+# said is which side of an actual vessel ends up in the water -- the words
+# "port" and "starboard" appeared nowhere in the package. These tests are the
+# missing anchor, and they are written in terms of the vessel rather than of
+# matrix entries on purpose: an assertion phrased as T[2, 1] == heel restates
+# the implementation and would have been just as happy inverted.
+# --------------------------------------------------------------------------
+
+
+def test_positive_heel_puts_starboard_down():
+    """Positive heel is a positive rotation about +x, and x points forward.
+
+    The frame is right-handed with z up and x forward, which puts **+y to
+    port**. A positive rotation about +x by the right-hand rule carries +y
+    toward +z, so port rises and **starboard goes down**.
+    """
+    t = transform(trim=0.0, heel=0.1, z_origin=0.0)
+
+    port = t @ np.array([0.0, 10.0, 0.0, 1.0])  # +y
+    starboard = t @ np.array([0.0, -10.0, 0.0, 1.0])  # -y
+
+    assert starboard[2] < 0.0, "positive heel must put starboard down"
+    assert port[2] > 0.0, "and port up"
+    assert starboard[2] == pytest.approx(-port[2]), "symmetric about the centreline"
+
+
+def test_positive_trim_puts_the_bow_down():
+    """The companion, so the pair is stated together rather than assumed.
+
+    Positive trim is a positive rotation about +y, which carries +x toward
+    -z: the bow goes down. This one was always right; it is asserted here so
+    that a future change cannot quietly bring the two conventions out of step
+    with each other again.
+    """
+    t = transform(trim=0.1, heel=0.0, z_origin=0.0)
+
+    bow = t @ np.array([10.0, 0.0, 0.0, 1.0])  # +x
+    stern = t @ np.array([-10.0, 0.0, 0.0, 1.0])  # -x
+
+    assert bow[2] < 0.0, "positive trim must put the bow down"
+    assert stern[2] > 0.0, "and the stern up"
+
+
+@pytest.mark.parametrize("slope", [0.05, 0.2, 0.5])
+def test_both_slopes_are_a_positive_rotation_about_their_own_axis(slope):
+    """The invariant the two cases above are each an instance of.
+
+    Built from first principles -- an explicit right-hand-rule rotation matrix
+    -- rather than from anything in ``frames``, so this cannot agree with
+    ``transform`` by construction the way the round-trip tests do. The angle
+    is recovered from the slope through ``arcsin`` because the slope is the
+    z-component of a *unit* axis vector.
+    """
+    angle = np.arcsin(slope)
+    c, s = np.cos(angle), np.sin(angle)
+
+    # Positive rotation about +x, right-hand rule.
+    about_x = np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+    assert np.allclose(transform(trim=0.0, heel=slope, z_origin=0.0)[:3, :3], about_x, atol=1e-12)
+
+    # Positive rotation about +y, right-hand rule.
+    about_y = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+    assert np.allclose(transform(trim=slope, heel=0.0, z_origin=0.0)[:3, :3], about_y, atol=1e-12)
 
 
 # --------------------------------------------------------------------------

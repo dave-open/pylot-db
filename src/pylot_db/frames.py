@@ -11,9 +11,24 @@ The remaining three degrees of freedom -- ``z_origin``, ``heel`` and ``trim`` --
 are the physically meaningful ones. They are a *view* of the matrix, not the
 stored form.
 
-``heel`` and ``trim`` are **slopes**, not angles: the drop in z over the unit
+``heel`` and ``trim`` are **slopes**, not angles: the change in z over the unit
 length of the respective axis, dimensionless. Degrees appear in the user
 interface only, never in a signature or in storage.
+
+**Sign convention.** Both are a **positive rotation about their own axis, by
+the right-hand rule**, in a frame that is right-handed with z up and x forward
+-- which puts +y to port. So:
+
+- positive ``trim`` is a positive rotation about **+y**: the bow goes **down**;
+- positive ``heel`` is a positive rotation about **+x**: **starboard** goes
+  **down**, and port comes up.
+
+The two therefore read differently off the matrix -- ``-t[2, 0]`` for trim but
+``+t[2, 1]`` for heel -- and that asymmetry is correct rather than a slip. A
+positive rotation about +y carries +x toward **-z**, while a positive rotation
+about +x carries +y toward **+z**; the sign in the matrix follows the geometry,
+not a house style. ``heel`` used to be negated here too, which made it the only
+quantity in the system running backwards.
 
 See the pylot specification, ``01_reference_frames_and_conditions.md``. This module is the
 whole of Phase 0 and everything else depends on it.
@@ -52,8 +67,12 @@ class FloatingConditionScalars(NamedTuple):
     plain ``(trim, heel, z_origin)`` tuple.
 
     Attributes:
-        trim: Slope, dimensionless. Drop in z per unit length of the vessel x axis.
-        heel: Slope, dimensionless. Drop in z per unit length of the vessel y axis.
+        trim: Slope, dimensionless. A positive rotation about the vessel's
+            **+y** axis: positive trim puts the **bow down**, so the vessel x
+            axis drops by ``trim`` per unit length.
+        heel: Slope, dimensionless. A positive rotation about the vessel's
+            **+x** axis: positive heel puts **starboard down**, so the vessel y
+            axis (which points to port) *rises* by ``heel`` per unit length.
         z_origin: z of the vessel reference origin in diffraction space [m].
             Negative when the origin sits below the waterplane.
     """
@@ -132,8 +151,17 @@ def transform(trim: float, heel: float, z_origin: float) -> np.ndarray:
         raise ValueError(f"z_origin must be finite, got {z_origin!r}")
 
     ux = np.array([np.sqrt(1.0 - trim**2), 0.0, -trim])  # y-component is zero: no yaw
-    uy_x = -heel * trim / ux[0]  # from ux . uy == 0
-    uy = np.array([uy_x, np.sqrt(max(0.0, 1.0 - uy_x**2 - heel**2)), -heel])  # unit length
+    # +heel, not -heel. Both slopes are a POSITIVE ROTATION about their own
+    # axis by the right-hand rule, so positive heel puts starboard down. ``ux``
+    # already had this: -trim on z is a positive rotation about +y, taking the
+    # bow down. ``uy`` was the one exception, and it made heel the only
+    # quantity in the system that ran backwards.
+    #
+    # ``uy_x`` comes from ux . uy == 0 and carries heel's sign, so the two flip
+    # together. Flipping only the z component would leave uy non-orthogonal to
+    # ux, and the matrix would quietly stop being a rotation.
+    uy_x = heel * trim / ux[0]
+    uy = np.array([uy_x, np.sqrt(max(0.0, 1.0 - uy_x**2 - heel**2)), heel])  # unit length
     uz = np.cross(ux, uy)  # right-handed
 
     t = np.eye(4)
@@ -180,7 +208,7 @@ def decompose(t: np.ndarray) -> FloatingConditionScalars:
             "the diffraction z axis; use condition_from_global() instead."
         )
 
-    return FloatingConditionScalars(trim=-t[2, 0], heel=-t[2, 1], z_origin=t[2, 3])
+    return FloatingConditionScalars(trim=-t[2, 0], heel=t[2, 1], z_origin=t[2, 3])
 
 
 def condition_from_global(g: np.ndarray) -> np.ndarray:
@@ -210,7 +238,7 @@ def condition_from_global(g: np.ndarray) -> np.ndarray:
     if g.shape != (4, 4):
         raise ValueError(f"a global transform is a (4, 4) matrix, got shape {g.shape}")
 
-    return transform(trim=-g[2, 0], heel=-g[2, 1], z_origin=g[2, 3])
+    return transform(trim=-g[2, 0], heel=g[2, 1], z_origin=g[2, 3])
 
 
 def transform_points(points: np.ndarray, t: np.ndarray) -> np.ndarray:
