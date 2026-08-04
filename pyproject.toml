@@ -33,7 +33,7 @@ dynamic = ["version"]
 authors = [{ name = "Ruben de Bruin / DAVE Lab", email = "ruben@davelab.nl" }]
 description = "Read, match and deliver hydrodynamic databases. No BEM stack required."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
@@ -78,7 +78,7 @@ markers = [
 # ============================================================================
 [tool.ruff]
 line-length = 120
-target-version = "py314"
+target-version = "py312"
 extend-exclude = ["docs"]
 
 [tool.ruff.lint]
@@ -135,7 +135,7 @@ docstring-code-format = false
 # mypy
 # ============================================================================
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.12"
 exclude = [".*tests.*"]
 show_error_codes = true
 warn_unused_ignores = false
