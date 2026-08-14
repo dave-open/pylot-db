@@ -18,6 +18,8 @@ resolved.
 See the pylot specification, ``02_domain_model_and_storage.md`` section 3.
 """
 
+from __future__ import annotations
+
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING

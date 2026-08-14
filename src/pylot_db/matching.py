@@ -27,6 +27,8 @@ returned, sorted; choosing among them is the caller's business (ADR-9).
 See the pylot specification, ``05_matching_and_runtime.md``.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 

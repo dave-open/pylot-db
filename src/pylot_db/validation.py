@@ -12,6 +12,8 @@ which entity, what is wrong, and what was expected.
 See the pylot specification, ``02_domain_model_and_storage.md`` section 6.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING

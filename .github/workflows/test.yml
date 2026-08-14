@@ -1,0 +1,53 @@
+name: Tests
+
+# The floor in pyproject.toml is a promise: pylot-db claims to run on 3.12 and
+# up.  That promise was once made in metadata alone and was not true -- the
+# package did not import at all below 3.14, because annotations referring to a
+# TYPE_CHECKING-only import are evaluated eagerly before 3.14 (PEP 649).  So
+# every version in the supported range is exercised here rather than assumed.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      # One version breaking says nothing about the others, and knowing which
+      # ones broke is the point of running a matrix at all.
+      fail-fast: false
+      matrix:
+        # Keep in step with `requires-python` in pyproject.toml.
+        python-version: ["3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # setuptools_scm needs the full git history
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Create the environment
+        run: uv venv --python ${{ matrix.python-version }}
+
+      # Resolved fresh rather than from uv.lock.  Users install pylot-db from
+      # PyPI against the open ranges in pyproject.toml, so those are what has
+      # to keep working; the lock pins one developer's snapshot and is not what
+      # anyone downstream gets.  This also catches a dependency dropping a
+      # Python version we still claim to support.
+      - name: Install pylot-db and its dev dependencies
+        run: uv pip install -e . --group dev
+
+      - name: Run the test suite
+        run: uv run --no-project pytest
