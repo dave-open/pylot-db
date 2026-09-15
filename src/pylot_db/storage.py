@@ -41,8 +41,9 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Self
+from urllib.parse import quote
 
 import numpy as np
 import xarray as xr
@@ -282,11 +283,15 @@ class Library:
 
     Every mutating method is **one transaction**: it happens completely or not
     at all. That is the property a directory of files could not offer.
+
+    A library opened with ``read_only=True`` refuses every mutating method and
+    touches nothing on disk -- see :meth:`open`.
     """
 
-    def __init__(self, connection: sqlite3.Connection, path: Path) -> None:
+    def __init__(self, connection: sqlite3.Connection, path: Path, *, read_only: bool = False) -> None:
         self._connection = connection
         self._path = path
+        self._read_only = read_only
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -359,11 +364,13 @@ class Library:
         return cls(connection, path)
 
     @classmethod
-    def open(cls, path: str | Path) -> Self:
+    def open(cls, path: str | Path, *, read_only: bool = False) -> Self:
         """Open an existing library.
 
         Args:
             path: The library file.
+            read_only: Open for reading only. Pass this from any consumer that
+                never writes -- see the note below on what it buys.
 
         Returns:
             The open library.
@@ -371,6 +378,15 @@ class Library:
         Raises:
             LibraryError: If the file is missing, is not a library, or was
                 written by a newer schema version.
+
+        Note:
+            ``read_only`` is not merely a guard against a stray write. A normal
+            open puts the file in WAL mode, which **writes**: it creates a
+            ``-wal`` and a ``-shm`` next to the library, needs the directory to
+            be writable, and takes locks the whole time it is open. A reader
+            that only wants to look at a vessel then cannot open a library on a
+            read-only share, and leaves two files behind wherever it can. A
+            read-only open makes none of that happen.
         """
         path = Path(path)
         if not path.exists():
@@ -379,7 +395,7 @@ class Library:
         # _connect issues pragmas, which is itself where a file that is not a
         # database first fails -- so it belongs inside the guard, not before it.
         try:
-            connection = _connect(path)
+            connection = _connect(path, read_only=read_only)
         except sqlite3.DatabaseError as exc:
             raise LibraryError(f"{path} is not a readable pylot library: {exc}") from exc
 
@@ -388,7 +404,7 @@ class Library:
         except Exception:
             connection.close()
             raise
-        return cls(connection, path)
+        return cls(connection, path, read_only=read_only)
 
     def close(self) -> None:
         self._connection.close()
@@ -403,9 +419,22 @@ class Library:
     def path(self) -> Path:
         return self._path
 
+    @property
+    def read_only(self) -> bool:
+        """Whether this library was opened for reading only."""
+        return self._read_only
+
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
-        """One user-visible operation, atomically."""
+        """One user-visible operation, atomically.
+
+        Every mutating method goes through here, so this is also the one place
+        a read-only library has to refuse -- as a :class:`LibraryError` naming
+        what happened, rather than the ``OperationalError`` about a readonly
+        database that sqlite would raise several frames deeper.
+        """
+        if self._read_only:
+            raise LibraryError(f"{self._path} was opened read-only, so it can not be changed")
         with self._connection:
             yield self._connection
 
@@ -1399,17 +1428,73 @@ def _describe_key(key: AssemblyKey) -> str:
     return f"speed={key.forward_speed:g} m/s, depth={key.water_depth:g} m"
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     """Open a connection with the pragmas spec 02 section 5.1 marks non-negotiable.
 
     ``foreign_keys`` is the one to watch: SQLite has it **off by default**, per
     connection, which would quietly turn the main reason for choosing SQLite
-    into decoration while everything still appeared to work.
+    into decoration while everything still appeared to work. Neither pragma has
+    anything to say to a connection that cannot write, so a read-only open
+    issues neither -- and ``journal_mode`` in particular *must* not be issued,
+    since setting it is itself a write.
     """
+    if read_only:
+        return _connect_read_only(path)
+
     connection = sqlite3.connect(path, isolation_level="DEFERRED")
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA journal_mode = WAL")
     return connection
+
+
+def _connect_read_only(path: Path) -> sqlite3.Connection:
+    """A connection that reads the file and does nothing else to it.
+
+    ``mode=ro`` alone is not enough. A library is written in WAL mode and that
+    is recorded in the file, so *reading* one still builds the wal-index: a
+    ``-shm`` appears beside the library, a ``-wal`` with it, the directory has
+    to be writable, and a reader that was only looking now leaves litter in
+    whatever directory the library happened to be in. ``immutable=1`` is the
+    flag that actually means read-only -- SQLite then takes no locks, keeps no
+    wal-index, and can read a library on a read-only share.
+
+    The promise ``immutable`` makes is that the file is not changing, and the
+    one way it is broken in practice is a ``-wal`` holding committed data that
+    the main file does not have yet -- a writer still open, or one that died
+    before it could check-point. Reading past that would not fail, it would
+    quietly answer from an older version of the library, so when a ``-wal`` is
+    there this falls back to ``mode=ro`` and lets SQLite do it properly.
+    """
+    uri = _file_uri(path.absolute())
+    if path.with_name(path.name + "-wal").exists():
+        return sqlite3.connect(f"{uri}?mode=ro", uri=True)
+    return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+
+
+def _file_uri(path: PurePath) -> str:
+    """An **absolute** ``path`` as a ``file:`` URI SQLite will accept, UNC paths included.
+
+    :meth:`pathlib.Path.as_uri` cannot be used for this. Given a UNC path it
+    puts the host in the URI's *authority* -- ``\\\\fileserver\\vessels\\x.pylot``
+    becomes ``file://fileserver/vessels/x.pylot`` -- and SQLite accepts no
+    authority but ``localhost``, so that is refused outright with *invalid uri
+    authority*. A vessel library on a shared drive is the ordinary case rather
+    than an exotic one, so the host goes in the path instead, behind an empty
+    authority: ``file:////fileserver/vessels/x.pylot``.
+
+    The three shapes, all of which end up as ``file://`` + a path beginning
+    with a slash::
+
+        C:\\lib\\x.pylot          -> file:///C:/lib/x.pylot
+        \\\\fileserver\\lib\\x.pylot -> file:////fileserver/lib/x.pylot
+        /home/lib/x.pylot       -> file:///home/lib/x.pylot
+    """
+    text = str(path).replace("\\", "/")
+    if not text.startswith("/"):  # a drive letter; UNC and posix paths already do
+        text = "/" + text
+    # ? and # would start the query and fragment, and % would start an escape. Everything else
+    # a file name can hold is fine, and the separators have to stay as they are.
+    return "file://" + quote(text, safe="/:")
 
 
 def _check_openable(connection: sqlite3.Connection, path: Path) -> None:

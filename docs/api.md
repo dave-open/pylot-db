@@ -31,6 +31,14 @@ with Library.open("tanker.pylot") as library:
 `Library` is a context manager, and `open()` and `create()` return the class
 they were called on.
 
+**A consumer that never writes should say so:** `Library.open(path, read_only=True)`.
+A normal open puts the file in WAL mode, and that is a write — it drops a `-wal`
+and a `-shm` next to the library, needs the directory to be writable, and holds
+locks for as long as it is open. So a plain reader cannot open a library on a
+read-only share, and litters every directory where it can. `read_only=True` does
+none of that, and refuses every mutating method with a `LibraryError` rather than
+an `OperationalError` from somewhere deep in sqlite.
+
 ---
 
 ## Units and conventions
@@ -91,9 +99,10 @@ from pylot_db import Library
 | | |
 |---|---|
 | `Library.create(path, *, vessel_name, origin_description, vertices, faces, is_xz_symmetric, description="", probe_xy=None)` | From arrays rather than a file |
-| `Library.open(path)` | Refuses a non-library and a newer schema, distinctly |
+| `Library.open(path, *, read_only=False)` | Refuses a non-library and a newer schema, distinctly |
 | `close()`, `__enter__`, `__exit__` | |
 | `path` | property |
+| `read_only` | property |
 | `info` | property → [`LibraryInfo`](#libraryinfo) |
 | `set_info(*, vessel_name=None, description=None, origin_description=None)` | Edit the descriptive fields; omitted ones are left alone. Refuses a blank `origin_description` |
 | `combine_results(results, *, primary, label="", result_id=None)` | Fold several results into one covering the union of their grids, and delete the originals. **Only where nothing is lost**: every field recording *how* a result was computed must match, or it refuses. `primary` supplies any frequency they both cover |

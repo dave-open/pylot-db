@@ -11,13 +11,14 @@ written that way:
 """
 
 import sqlite3
+from pathlib import PureWindowsPath
 
 import numpy as np
 import pytest
 
 from pylot_db.frames import decompose, transform
 from pylot_db.probes import default_probe_xy
-from pylot_db.storage import combination_differences, SCHEMA_VERSION, Library, LibraryError
+from pylot_db.storage import combination_differences, SCHEMA_VERSION, Library, LibraryError, _file_uri
 from boxboat import BOX_FACES, BOX_VERTICES, make_dataset, make_library
 
 # --------------------------------------------------------------------------
@@ -108,6 +109,136 @@ def test_schema_version_is_recorded_from_the_first_commit(tmp_path):
     connection = sqlite3.connect(path)
     assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     connection.close()
+
+
+# --------------------------------------------------------------------------
+# Read-only
+# --------------------------------------------------------------------------
+#
+# A reader that only wants to look at a vessel -- DAVE -- must be able to do so
+# without altering the directory the library sits in and without needing write
+# access to it. The tests here are about what happens *on disk*, because the
+# part that goes wrong is invisible from the API: a normal open reads back
+# perfectly well while quietly leaving two files behind.
+
+
+def test_read_only_library_reads_the_same_values(tmp_path):
+    path = tmp_path / "x.pylot"
+    with make_library(path) as lib:
+        condition = lib.add_condition(trim=0.0, heel=0.0, z_origin=-4.0, application_point=[30.0, 0.0, -2.0])
+
+    with Library.open(path, read_only=True) as lib:
+        assert lib.read_only is True
+        assert lib.info.vessel_name == "Boxboat"
+        assert np.array_equal(lib.base_shape.vertices, BOX_VERTICES)
+        assert [c.id for c in lib.conditions()] == [condition.id]
+
+
+def test_read_only_open_leaves_no_side_files(tmp_path):
+    """The bug this exists for: ``-wal`` and ``-shm`` appearing next to a library.
+
+    A read-write open creates both, which is fine where a library lives and not
+    fine anywhere a reader is only passing through -- a temporary directory
+    being packaged up, or a read-only share.
+    """
+    path = tmp_path / "x.pylot"
+    with make_library(path):
+        pass
+    before = sorted(p.name for p in tmp_path.iterdir())
+
+    with Library.open(path, read_only=True):
+        assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+def test_read_only_open_works_without_write_access_to_the_directory(tmp_path):
+    """A library on a read-only share is still a library."""
+    path = tmp_path / "x.pylot"
+    with make_library(path):
+        pass
+
+    directory = tmp_path / "readonly"
+    directory.mkdir()
+    path.rename(directory / "x.pylot")
+    directory.chmod(0o500)
+    try:
+        with Library.open(directory / "x.pylot", read_only=True) as lib:
+            assert lib.info.vessel_name == "Boxboat"
+    finally:
+        directory.chmod(0o700)
+
+
+def test_read_only_falls_back_when_a_wal_file_is_present(tmp_path):
+    """``immutable`` would answer from the main file and miss the ``-wal``.
+
+    A writer that is still open, or one that died before it could check-point,
+    leaves committed rows in the ``-wal`` only. Reading past those would not
+    fail -- it would silently answer from an older library, which is the one
+    outcome worse than refusing.
+    """
+    path = tmp_path / "x.pylot"
+    writer = make_library(path)
+    condition = writer.add_condition(trim=0.0, heel=0.0, z_origin=-4.0, application_point=[30.0, 0.0, -2.0])
+    assert path.with_name(path.name + "-wal").exists(), "precondition: the writer is holding a WAL"
+
+    with Library.open(path, read_only=True) as lib:
+        assert [c.id for c in lib.conditions()] == [condition.id]
+
+    writer.close()
+
+
+def test_read_only_library_refuses_to_be_changed(tmp_path):
+    path = tmp_path / "x.pylot"
+    with make_library(path):
+        pass
+
+    with Library.open(path, read_only=True) as lib, pytest.raises(LibraryError, match="read-only"):
+        lib.add_condition(trim=0.0, heel=0.0, z_origin=-4.0, application_point=[30.0, 0.0, -2.0])
+
+
+def test_read_only_handles_a_name_a_uri_would_choke_on(tmp_path):
+    """A file name is not a URI. ``?``, ``#`` and ``%`` all mean something in one."""
+    path = tmp_path / "boxboat #2 (50% load).pylot"
+    with make_library(path):
+        pass
+
+    with Library.open(path, read_only=True) as lib:
+        assert lib.info.vessel_name == "Boxboat"
+
+
+@pytest.mark.parametrize(
+    ("windows_path", "expected"),
+    [
+        (r"C:\lib\x.pylot", "file:///C:/lib/x.pylot"),
+        (r"\\fileserver\vessels\x.pylot", "file:////fileserver/vessels/x.pylot"),
+        (r"C:\lib\a b#2.pylot", "file:///C:/lib/a%20b%232.pylot"),
+    ],
+)
+def test_the_file_uri_keeps_a_unc_host_out_of_the_authority(windows_path, expected):
+    """``Path.as_uri`` writes ``file://fileserver/...``, which sqlite refuses outright.
+
+    *invalid uri authority* - so a library on a shared drive would not open at all. The host has
+    to sit in the path, behind an empty authority. Pure string work, so it is checked on every
+    platform rather than only where a UNC path can exist.
+    """
+    assert _file_uri(PureWindowsPath(windows_path)) == expected
+
+
+def test_the_file_uri_matches_as_uri_where_as_uri_is_right(tmp_path):
+    """Everything but UNC, so the escaping is not quietly its own dialect."""
+    path = (tmp_path / "a b#2%.pylot").absolute()
+    assert _file_uri(path) == path.as_uri()
+
+
+def test_open_is_read_write_by_default(tmp_path):
+    path = tmp_path / "x.pylot"
+    with make_library(path):
+        pass
+
+    with Library.open(path) as lib:
+        assert lib.read_only is False
+        lib.add_condition(trim=0.0, heel=0.0, z_origin=-4.0, application_point=[30.0, 0.0, -2.0])
 
 
 # --------------------------------------------------------------------------
