@@ -36,13 +36,15 @@ See the pylot specification, ``02_domain_model_and_storage.md`` section 5 and
 """
 
 import sqlite3
+import threading
 import uuid
+from collections import deque
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import Self
+from typing import Any, Self
 from urllib.parse import quote
 
 import numpy as np
@@ -177,6 +179,59 @@ class LibraryError(Exception):
     """The library refused an operation, or is not a library at all."""
 
 
+class _SharedReader:
+    """A read-only connection that any thread may use, one query at a time.
+
+    SQLite allows the connection to cross threads (see :func:`_connect_read_only`),
+    but not to be used by two threads *at the same time* -- a multi-thread build
+    forbids it outright, and even a serialized one goes wrong in the sqlite3
+    module: the threads' statements share the connection's cache and one thread's
+    query can step another's, which shows up as rows going missing rather than
+    as an error. So each query runs under a lock and its rows are fetched
+    before the lock is released. A reader holds no cursor open between calls,
+    which is what lets this stay this small.
+    """
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self._lock = threading.Lock()
+
+    def execute(self, sql: str, parameters: Sequence[object] = ()) -> "_Rows":
+        with self._lock:
+            return _Rows(self._connection.execute(sql, parameters).fetchall())
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
+
+
+class _Rows:
+    """Rows already fetched, answering the cursor calls the library makes.
+
+    Like a cursor, each row is handed out once and then let go: ``meshes()``
+    decodes a geometry BLOB per row, and a buffer that kept the rows would hold
+    all raw geometry next to all decoded geometry until the last row was read.
+    """
+
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = deque(rows)
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def __iter__(self) -> Iterator[Any]:
+        while self._rows:
+            yield self._rows.popleft()
+
+    def fetchone(self) -> Any:
+        return self._rows.popleft() if self._rows else None
+
+    def fetchall(self) -> list[Any]:
+        rows = list(self._rows)
+        self._rows.clear()
+        return rows
+
+
 # Everything a Result records about *how* it was computed. Two results that
 # agree on all of it differ only in which frequencies they cover, which is
 # the one thing combining them changes -- so the combined result loses
@@ -289,7 +344,8 @@ class Library:
     """
 
     def __init__(self, connection: sqlite3.Connection, path: Path, *, read_only: bool = False) -> None:
-        self._connection = connection
+        # A reader is shared between threads; a writer stays with the thread that opened it.
+        self._connection = _SharedReader(connection) if read_only else connection
         self._path = path
         self._read_only = read_only
 
@@ -435,8 +491,10 @@ class Library:
         """
         if self._read_only:
             raise LibraryError(f"{self._path} was opened read-only, so it can not be changed")
-        with self._connection:
-            yield self._connection
+        connection = self._connection
+        assert isinstance(connection, sqlite3.Connection)  # only a reader gets a _SharedReader
+        with connection:
+            yield connection
 
     # -- library level -----------------------------------------------------
 
@@ -1464,11 +1522,22 @@ def _connect_read_only(path: Path) -> sqlite3.Connection:
     before it could check-point. Reading past that would not fail, it would
     quietly answer from an older version of the library, so when a ``-wal`` is
     there this falls back to ``mode=ro`` and lets SQLite do it properly.
+
+    A reader may share the connection between threads. A consumer keeps its
+    library open and reads it from whichever thread needs it -- a report thread
+    first, the main thread after, the garbage collector closing it -- and
+    sqlite3 otherwise refuses every call from a thread other than the one that
+    opened it (dave#237). A read-only library is used through
+    :class:`_SharedReader`, whose lock lets one thread at a time use the
+    connection -- all a multi-thread SQLite build (``threadsafety == 1``)
+    asks, and less than a serialized one (``3``) allows. Only a single-thread
+    build (``0``) can not share a connection at all, so there the check stays.
     """
     uri = _file_uri(path.absolute())
+    shared = sqlite3.threadsafety != 0
     if path.with_name(path.name + "-wal").exists():
-        return sqlite3.connect(f"{uri}?mode=ro", uri=True)
-    return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+        return sqlite3.connect(f"{uri}?mode=ro", uri=True, check_same_thread=not shared)
+    return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True, check_same_thread=not shared)
 
 
 def _file_uri(path: PurePath) -> str:
