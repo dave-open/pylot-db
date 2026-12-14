@@ -20,7 +20,7 @@ import pytest
 
 from pylot_db.frames import decompose, transform
 from pylot_db.probes import default_probe_xy
-from pylot_db.storage import combination_differences, SCHEMA_VERSION, Library, LibraryError, _file_uri
+from pylot_db.storage import combination_differences, SCHEMA_VERSION, Library, LibraryError, _file_uri, _Rows
 from boxboat import BOX_FACES, BOX_VERTICES, make_dataset, make_library
 
 # --------------------------------------------------------------------------
@@ -209,6 +209,7 @@ def test_read_only_handles_a_name_a_uri_would_choke_on(tmp_path):
         assert lib.info.vessel_name == "Boxboat"
 
 
+@pytest.mark.skipif(sqlite3.threadsafety == 0, reason="a single-thread SQLite build can not share a reader")
 @pytest.mark.parametrize("writer_open", [False, True], ids=["immutable", "wal-fallback"])
 def test_read_only_library_can_be_used_and_closed_from_another_thread(tmp_path, writer_open):
     """A reader caches its library, and the thread that first needed it is not the one that closes it.
@@ -237,6 +238,25 @@ def test_read_only_library_can_be_used_and_closed_from_another_thread(tmp_path, 
         writer.close()
 
 
+def test_fetched_rows_are_released_as_they_are_read():
+    """A reader fetches its rows under the lock, but must not hold every one until the last is read.
+
+    ``meshes()`` decodes each row's geometry BLOB as it goes; a buffer that kept
+    the rows would hold all raw geometry next to all decoded geometry.
+    """
+    rows = _Rows([(1, b"a"), (2, b"b"), (3, b"c")])
+    seen = []
+    for row in rows:
+        seen.append(row)
+        assert len(rows) == 3 - len(seen)
+    assert seen == [(1, b"a"), (2, b"b"), (3, b"c")]
+
+    rows = _Rows([(1,), (2,)])
+    assert rows.fetchone() == (1,)
+    assert rows.fetchall() == [(2,)]
+    assert rows.fetchone() is None
+
+
 @pytest.mark.parametrize("threadsafety, shared", [(0, False), (1, True), (3, True)])
 def test_read_only_library_crosses_threads_unless_sqlite_is_single_threaded(tmp_path, monkeypatch, threadsafety, shared):
     """Multi-thread SQLite (1) allows a connection in any thread, one at a time, which the lock ensures.
@@ -262,6 +282,7 @@ def test_read_only_library_crosses_threads_unless_sqlite_is_single_threaded(tmp_
             lib.info  # noqa: B018
 
 
+@pytest.mark.skipif(sqlite3.threadsafety == 0, reason="a single-thread SQLite build can not share a reader")
 def test_read_only_library_can_be_read_from_several_threads_at_once(tmp_path):
     path = tmp_path / "x.pylot"
     with make_library(path) as writer:

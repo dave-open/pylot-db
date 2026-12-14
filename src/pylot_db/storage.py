@@ -38,6 +38,7 @@ See the pylot specification, ``02_domain_model_and_storage.md`` section 5 and
 import sqlite3
 import threading
 import uuid
+from collections import deque
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -204,14 +205,31 @@ class _SharedReader:
             self._connection.close()
 
 
-class _Rows(list[Any]):
-    """Rows already fetched, answering the cursor calls the library makes."""
+class _Rows:
+    """Rows already fetched, answering the cursor calls the library makes.
+
+    Like a cursor, each row is handed out once and then let go: ``meshes()``
+    decodes a geometry BLOB per row, and a buffer that kept the rows would hold
+    all raw geometry next to all decoded geometry until the last row was read.
+    """
+
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = deque(rows)
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def __iter__(self) -> Iterator[Any]:
+        while self._rows:
+            yield self._rows.popleft()
 
     def fetchone(self) -> Any:
-        return self[0] if self else None
+        return self._rows.popleft() if self._rows else None
 
     def fetchall(self) -> list[Any]:
-        return list(self)
+        rows = list(self._rows)
+        self._rows.clear()
+        return rows
 
 
 # Everything a Result records about *how* it was computed. Two results that
