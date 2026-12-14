@@ -237,6 +237,31 @@ def test_read_only_library_can_be_used_and_closed_from_another_thread(tmp_path, 
         writer.close()
 
 
+@pytest.mark.parametrize("threadsafety, shared", [(0, False), (1, True), (3, True)])
+def test_read_only_library_crosses_threads_unless_sqlite_is_single_threaded(tmp_path, monkeypatch, threadsafety, shared):
+    """Multi-thread SQLite (1) allows a connection in any thread, one at a time, which the lock ensures.
+
+    Only a single-thread build (0) can not share a connection at all, so only there the check stays.
+    """
+    path = tmp_path / "x.pylot"
+    with make_library(path):
+        pass
+    monkeypatch.setattr(sqlite3, "threadsafety", threadsafety)
+
+    opened = {}
+    thread = threading.Thread(target=lambda: opened.setdefault("lib", Library.open(path, read_only=True)))
+    thread.start()
+    thread.join()
+
+    lib = opened["lib"]
+    if shared:
+        assert lib.info.vessel_name == "Boxboat"
+        lib.close()
+    else:
+        with pytest.raises(sqlite3.ProgrammingError, match="same thread"):
+            lib.info  # noqa: B018
+
+
 def test_read_only_library_can_be_read_from_several_threads_at_once(tmp_path):
     path = tmp_path / "x.pylot"
     with make_library(path) as writer:

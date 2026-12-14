@@ -182,8 +182,9 @@ class _SharedReader:
     """A read-only connection that any thread may use, one query at a time.
 
     SQLite allows the connection to cross threads (see :func:`_connect_read_only`),
-    but the sqlite3 module does not let two threads run queries on it *at the
-    same time*: their statements share the connection's cache and one thread's
+    but not to be used by two threads *at the same time* -- a multi-thread build
+    forbids it outright, and even a serialized one goes wrong in the sqlite3
+    module: the threads' statements share the connection's cache and one thread's
     query can step another's, which shows up as rows going missing rather than
     as an error. So each query runs under a lock and its rows are fetched
     before the lock is released. A reader holds no cursor open between calls,
@@ -1508,12 +1509,14 @@ def _connect_read_only(path: Path) -> sqlite3.Connection:
     library open and reads it from whichever thread needs it -- a report thread
     first, the main thread after, the garbage collector closing it -- and
     sqlite3 otherwise refuses every call from a thread other than the one that
-    opened it (dave#237). Sharing is safe only when SQLite itself serializes
-    access to the connection (``threadsafety == 3``); a build without that
-    keeps the default check.
+    opened it (dave#237). A read-only library is used through
+    :class:`_SharedReader`, whose lock lets one thread at a time use the
+    connection -- all a multi-thread SQLite build (``threadsafety == 1``)
+    asks, and less than a serialized one (``3``) allows. Only a single-thread
+    build (``0``) can not share a connection at all, so there the check stays.
     """
     uri = _file_uri(path.absolute())
-    shared = sqlite3.threadsafety == 3
+    shared = sqlite3.threadsafety != 0
     if path.with_name(path.name + "-wal").exists():
         return sqlite3.connect(f"{uri}?mode=ro", uri=True, check_same_thread=not shared)
     return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True, check_same_thread=not shared)
