@@ -11,6 +11,8 @@ written that way:
 """
 
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import PureWindowsPath
 
 import numpy as np
@@ -205,6 +207,45 @@ def test_read_only_handles_a_name_a_uri_would_choke_on(tmp_path):
 
     with Library.open(path, read_only=True) as lib:
         assert lib.info.vessel_name == "Boxboat"
+
+
+@pytest.mark.parametrize("writer_open", [False, True], ids=["immutable", "wal-fallback"])
+def test_read_only_library_can_be_used_and_closed_from_another_thread(tmp_path, writer_open):
+    """A reader caches its library, and the thread that first needed it is not the one that closes it.
+
+    dave keeps one open library per vessel: a report or a background thread may
+    be the first to read it, the main thread reads it afterwards, and the
+    garbage collector closes it from whichever thread it runs on. sqlite3 ties a
+    connection to the thread that made it unless told otherwise, so each of
+    those raised ``ProgrammingError`` (dave#237).
+    """
+    path = tmp_path / "x.pylot"
+    writer = make_library(path)
+    if not writer_open:
+        writer.close()
+
+    opened = {}
+    thread = threading.Thread(target=lambda: opened.setdefault("lib", Library.open(path, read_only=True)))
+    thread.start()
+    thread.join()
+
+    lib = opened["lib"]
+    assert lib.info.vessel_name == "Boxboat"
+    lib.close()
+
+    if writer_open:
+        writer.close()
+
+
+def test_read_only_library_can_be_read_from_several_threads_at_once(tmp_path):
+    path = tmp_path / "x.pylot"
+    with make_library(path) as writer:
+        writer.add_condition(trim=0.0, heel=0.0, z_origin=-4.0, application_point=[30.0, 0.0, -2.0])
+
+    with Library.open(path, read_only=True) as lib, ThreadPoolExecutor(max_workers=8) as pool:
+        names = list(pool.map(lambda _: (lib.info.vessel_name, len(lib.conditions())), range(200)))
+
+    assert set(names) == {("Boxboat", 1)}
 
 
 @pytest.mark.parametrize(

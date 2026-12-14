@@ -39,6 +39,8 @@ read-only share, and litters every directory where it can. `read_only=True` does
 none of that, and refuses every mutating method with a `LibraryError` rather than
 an `OperationalError` from somewhere deep in sqlite.
 
+A library opened with `read_only=True` may be used from any thread, and closed from any thread: a consumer that keeps it open can read it from a worker thread first and from the main thread afterwards. Queries from several threads run one at a time. A writable library stays with the thread that opened it, as sqlite3 requires.
+
 ---
 
 ## Units and conventions
